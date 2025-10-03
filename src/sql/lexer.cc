@@ -1,8 +1,11 @@
 #include "lexer.hh"
-#include <cctype>
+#include <iostream>
 
 namespace apulaz {
     namespace sql {
+        Lexer::Lexer() : position(0)
+        {};
+
         Lexer::Lexer(const std::string& sql)
             : input(sql), position(0)
         {};
@@ -12,15 +15,17 @@ namespace apulaz {
         };
 
         void Lexer::skipWhitespace() {
-            if (position < input.size() && std::isspace(input[position])) {
+            while (position < input.size() && std::isspace(input[position])) {
                 advance();
             }
         };
 
-        inline bool Lexer::isEndInput() {
+        // EOI - END OF INPUT
+        inline bool Lexer::isEOI() {
             if (position >= input.size()) {
                 return true;
             }
+            return false;
         }
 
         inline char Lexer::getCurrentChar() {
@@ -35,107 +40,125 @@ namespace apulaz {
             *   и дальше уже будут ошибки
             */
             size_t start_literal_string = position;
-            char ch;
-            do {
+            while (getCurrentChar() != '\'') {
+                if (isEOI()) {
+                    return {TokenType::UNKNOWN, "Ожидалась закрывающаяся кавычка для STRING", start_literal_string};
+                }
                 advance();
-                ch = getCurrentChar();
-            } while (!isEndInput() && ch != '\'');
-
-            if (ch == '\'') {
-                size_t end_literal_string = position - 1;
-                size_t count_symbols = end_literal_string - start_literal_string;
-
-                std::string literal_string = input.substr(start_literal_string, count_symbols);
-                return {TokenType::STRING, literal_string, start_literal_string};
             }
 
-            return {TokenType::UNKNOWN, "Ожидалась закрывающаяся кавычка", start_literal_string};
+            auto count_symbols = position - start_literal_string;
+            advance();
+            return {TokenType::STRING, input.substr(start_literal_string, count_symbols), start_literal_string};
         }
 
-        Token Lexer::parseNumber() {
-            size_t start_pos_digits = position;
 
-            char ch;
-            do {
+        std::string Lexer::nextWord() {
+            auto start_pos_word = position;
+
+            while(!isEOI() && (std::isalnum(getCurrentChar()) || getCurrentChar() == '_')) {
                 advance();
-                ch = getCurrentChar();
-            } while (!isEndInput && isdigit(ch));
-
-            if (isdigit(ch)) {
-                size_t count_symbols = position - start_pos_digits;
-                std::string number = input.substr(start_pos_digits, count_symbols);
-                return {TokenType::INTEGER, number, start_pos_digits};
             }
 
-            if (isspace(ch)) {
-                size_t end_pos_digits = position - 1;
-                size_t count_symbols = end_pos_digits - start_pos_digits;
-                std::string number = input.substr(start_pos_digits, count_symbols);
-                return {TokenType::INTEGER, number, start_pos_digits};
-            }
-
-            return {TokenType::UNKNOWN, "Ожидалася токен NUMBER, но получил " + ch, position};
+            auto count_symbols = position - start_pos_word;
+            return input.substr(start_pos_word, count_symbols);
         }
 
-        Token Lexer::parseIdentifier() {
-            size_t start_pos_identifier = position;
 
-            char ch;
-            do {
-                advance();
-                ch = getCurrentChar();
-            } while (!isEndInput() && (isalnum(ch) || ch == '_');
+        bool Lexer::isKeyword(std::string& word) {
+            std::transform(word.begin(), word.end(), word.begin(), 
+                        [](unsigned char c){ return std::tolower(c); });
 
-            if (isalpha(ch) || isdigit(ch) || ch == '_') {
-                size_t count_symbols = position - start_pos_identifier;
-                std::string identifier = input.substr(start_pos_identifier, count_symbols);
-                return {TokenType::IDENTIFIER, identifier, start_pos_identifier};
+            if (keywords.count(word)) {
+                return true;
             }
 
-            if (isspace(ch)) {
-                size_t end_pos_identifier = position - 1;
-                size_t count_symbols = end_pos_identifier - start_pos_identifier;
-                std::string identifier = input.substr(start_pos_identifier, count_symbols);
-                return {TokenType::IDENTIFIER, identifier, start_pos_identifier};
-            }
-
-            return {TokenType::UNKNOWN, "Ожидался токен IDENTIFIER, но получил символ " + ch, position};
+            return false;
         }
+
+
+        std::vector<Token> Lexer::read(std::string& input, bool with_end) {
+            this->input = input;
+            this->position = 0;
+            std::vector<Token> tokens;
+            Token token;
+            for (token = nextToken(); token.type != TokenType::END; token = nextToken()) {
+                tokens.push_back(token);
+            }
+
+            if (with_end) tokens.push_back(token);
+            
+            return tokens;
+        }
+
 
         Token Lexer::nextToken() {
             skipWhitespace();
 
-            if (isEndInput()) {
-                return {TokenType::END, ""};
+            if (isEOI()) {
+                return {TokenType::END, "HAPPY END INPUT", position};
             }
 
             char ch = getCurrentChar();
 
-            if (ch == '\'') {
-                return parseLiteralString();
-            }
-
-            if (isdigit(ch)) {
-                return parseNumber();
-            }
-            
-            if (isalpha(ch)) {
-                return parseIdentifier();
-            }
-
             switch (ch) {
-                case '*': advance(); return {TokenType::STAR, "*"};
-                case ',': advance(); return {TokenType::COMMA, ","};
-                case ';': advance(); return {TokenType::SEMICOLON, ";"};
-                case '(': advance(); return {TokenType::LPAREN, "("};
-                case ')': advance(); return {TokenType::RPAREN, ")"};
-                case '=': advance(); return {TokenType::EQ, "="};
-                case '<': advance(); return {TokenType::LT, "<"};
-                case '>': advance(); return {TokenType::GT, ">"};
-                default:
-                    advance();
-                    return {TokenType::UNKNOWN, std::string(1, ch), position};
+                case '*': advance(); return {TokenType::STAR, "*", position};
+                case ',': advance(); return {TokenType::COMMA, ",", position};
+                case ';': advance(); return {TokenType::SEMICOLON, ";", position};
+                case '(': advance(); return {TokenType::LPAREN, "(", position};
+                case ')': advance(); return {TokenType::RPAREN, ")", position};
+                case '=': advance(); return {TokenType::EQ, "=", position};
+                case '<': advance(); return {TokenType::LT, "<", position};
+                case '>': advance(); return {TokenType::GT, ">", position};
+                case '\'': advance(); return parseLiteralString();
             }
+
+            auto start_pos = position;
+            auto word = nextWord();
+
+            if (auto keyword = word; isKeyword(keyword)) {
+                return {keywords.at(keyword), word, start_pos};
+            }
+
+            auto isInteger = [](const std::string& word) {
+                size_t pos = 0;
+                while (pos < word.length()) {
+                    if (!std::isdigit(word[pos])) {
+                        return false;
+                    }
+
+                    pos++;
+                }
+
+                return true;
+            };
+
+            if (isInteger(word)) {
+                return {TokenType::INTEGER, word, start_pos};
+            }
+
+            auto isIdentifier = [](const std::string& word) {
+                size_t pos = 0;
+                if (std::isdigit(word[pos])) {
+                    return false;
+                }
+
+                while (pos < word.length()) {
+                    if (!(std::isalnum(word[pos]) || word[pos] == '_')) {
+                        return false;
+                    }
+
+                    pos++;
+                }
+
+                return true;
+            };
+
+            if (isIdentifier(word)) {
+                return {TokenType::IDENTIFIER, word, start_pos};
+            }
+
+            return {TokenType::UNKNOWN, word, start_pos};
         };
     };
 };
